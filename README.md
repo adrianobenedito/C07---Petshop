@@ -26,6 +26,14 @@ Entrega2/
   04_manipulacao_dados.sql      Comandos DML
   05_consultas_join.sql         Consultas com JOIN
   06_usuarios_roles.sql         Usuários e role
+Entrega3/
+  petshop_final.sql             Script SQL final (01 + 02 + 03 + 06 numa execução só)
+  requirements.txt              Dependência Python (mysql-connector-python)
+  conexao.py                    Dados de acesso e funções comuns de banco
+  tela.py                       Leitura do teclado, tabela na tela, mensagens de erro e menu
+  main.py                       Menu principal
+  dao/                          Um arquivo por entidade, só com o SQL (padrão DAO)
+  menus/                        Um arquivo por entidade, com as telas do CRUD
 ```
 
 ---
@@ -133,3 +141,89 @@ As consultas estão no arquivo na mesma ordem da tabela abaixo.
 | 8 | N:M | Faturamento por serviço |
 | 9 | N:M | Produtos consumidos em cada atendimento |
 | 10 | 1:1 + 1:N + N:M | Gasto em serviços por animal nos atendimentos concluídos, com a alergia do prontuário |
+
+---
+
+# Terceira Entrega
+
+Aplicação em **Python** que acessa o banco `petshop` pelo `mysql-connector-python` e oferece um
+menu no terminal com o CRUD de todas as entidades e as consultas com JOIN.
+
+## Como executar
+
+Requer MySQL 8.0+ e Python 3.10+.
+
+1. Criar o banco: executar `Entrega3/petshop_final.sql` como `root` (no Workbench ou pelo terminal).
+2. Instalar a dependência e rodar:
+
+```powershell
+cd Entrega3
+python -m venv venv
+venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+$env:PETSHOP_DB_SENHA = "senha do root"   # se não for "root"
+python main.py
+```
+
+## Organização do código
+
+| Arquivo | Papel |
+|---|---|
+| `conexao.py` | `get_conexao()` com os dados de acesso. `consultar()` faz SELECT e devolve as linhas como `dict`. `executar()` faz INSERT/UPDATE/DELETE e chama `commit()`. `montar_where()` monta o WHERE só com os filtros preenchidos |
+| `dao/*_dao.py` | Todo o SQL de cada entidade (padrão DAO). Os valores sempre vão como parâmetro `%s`, nunca concatenados, para evitar SQL Injection |
+| `menus/*_menu.py` | As telas: lê os dados do teclado, chama o DAO e mostra o resultado |
+| `tela.py` | Funções de leitura com validação (número, data, opção de ENUM), tabela na tela, tradução dos erros do MySQL e o menu |
+| `main.py` | Testa a conexão e abre o menu principal |
+
+Quando uma operação tem mais de um comando, eles rodam numa **transação**: se um falhar, o
+`rollback()` desfaz os anteriores. Isso acontece no cadastro de cliente e funcionário (INSERT em
+`Pessoa` e no subtipo) e no lançamento de itens do atendimento (INSERT do item + recálculo do total).
+
+## Entidades no menu
+
+| Menu | Tabelas | Buscar por filtro | Atualizar | Remover |
+|---|---|---|---|---|
+| Clientes | `Pessoa` + `Cliente` | nome, CPF, preferência de contato, pontos mínimos | por id (dois UPDATEs, por causa da herança) | por id |
+| Funcionários | `Pessoa` + `Funcionario` | nome, cargo, salário mínimo, supervisor | por id; reajuste de salário de todos ou de um cargo | por id |
+| Animais | `Animal` | nome, espécie, porte, tutor | por id | por id |
+| Prontuários | `Prontuario` | nome do animal, alergia, data de abertura | por id | por id |
+| Serviços | `Servico` | nome, categoria, preço máximo | por id; reajuste de preço do catálogo todo ou de uma categoria | por id |
+| Produtos | `Produto` | nome, categoria, estoque baixo, validade | por id; reajuste de preço de todos ou de uma categoria | por id |
+| Atendimentos | `Atendimento` + `ServicoPrestado` + `ProdutoConsumido` | status, data, animal, responsável | por id; cancelar os agendamentos de uma data | por id |
+
+- **Busca geral**: a opção "Listar todos" de cada menu.
+- **Busca por filtro**: o usuário preenche só os filtros que quiser (Enter pula).
+- **Update com e sem filtro**: além da atualização de um registro pelo id, há atualizações em
+  várias linhas sem filtro (reajuste do catálogo todo) e com filtro (reajuste de uma categoria ou
+  cargo, cancelamento dos agendamentos de uma data).
+- **Delete**: sempre pelo id, mostrando o registro e pedindo confirmação antes. Quando a remoção
+  apaga dados em cascata (por exemplo, os animais de um cliente), o menu avisa antes.
+- No **cliente** e no **funcionário**, a linha de `Pessoa` só é apagada se ela não tiver o outro
+  papel: remover a Camila como cliente mantém o cadastro dela como funcionária.
+
+No menu de atendimentos também são usados os objetos da 2ª entrega:
+
+| Objeto | Onde é usado |
+|---|---|
+| View `vw_agenda_atendimentos` | "Listar todos" e "Buscar por filtro" dos atendimentos |
+| Trigger `trg_produtoconsumido_ai` | "Lançar produto": o estoque baixa sozinho. Sem estoque, o `CHECK (estoque >= 0)` recusa e a transação é desfeita |
+| Function `fn_valor_atendimento` | Recalcula o `valorTotal` sempre que um item é lançado ou retirado |
+| Procedure `sp_concluir_atendimento` | "Concluir atendimento", chamada com `cursor.callproc()` |
+
+## Consultas com JOIN (menu 8)
+
+| # | Relacionamento | Consulta | Filtro |
+|---|---|---|---|
+| 1 | 1:1 | Ficha clínica: animal + prontuário (`LEFT JOIN`, mostra também quem não tem prontuário) | nome do animal |
+| 2 | 1:N | Tutores e os seus animais | nome do tutor |
+| 3 | 1:N | Quantidade de animais por tutor (`GROUP BY`) | - |
+| 4 | N:M | Serviços de cada atendimento (pela tabela `ServicoPrestado`) | id do atendimento |
+| 5 | N:M | Produtos de cada atendimento (pela tabela `ProdutoConsumido`) | id do atendimento |
+| 6 | N:M | Faturamento por serviço (`GROUP BY`) | - |
+| 7 | Herança | Papel de cada pessoa: cliente, funcionário ou os dois | - |
+
+## Script SQL final
+
+`Entrega3/petshop_final.sql` junta, na ordem de execução, os scripts 01, 02, 03 e 06 da segunda
+entrega. Os scripts 04 (DML de demonstração) e 05 (consultas) ficaram de fora, porque na
+terceira entrega essas operações são feitas pela aplicação.
